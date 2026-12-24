@@ -1,0 +1,23 @@
+spring:
+  datasource:
+    hikari:
+      # Many cached contexts share one database.
+      minimum-idle: 1
+  rabbitmq:
+    # Tests that need a broker import RabbitTestConfiguration. The others show that none is needed to start.
+    host: localhost
+    username: unused
+    password: unused
+
+jobscheduler:
+  scheduling:
+    # Tests decide when background work runs.
+    enabled: false
+  recovery:
+    grace-after-outage: 0s
+  jobs:
+    simulated-enabled: true
+  security:
+    jwt:
+      # A new secret for each run, so that none is stored in the source.
+      secret: ${random.value}${random.value}

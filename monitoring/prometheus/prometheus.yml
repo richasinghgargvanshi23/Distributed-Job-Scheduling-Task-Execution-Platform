@@ -1,0 +1,39 @@
+global:
+  # Short enough to watch jobs as they run. The platform's own gauges are refreshed at the same pace.
+  scrape_interval: 5s
+  scrape_timeout: 4s
+
+scrape_configs:
+  # Docker's DNS returns one address per container, so instances are found when a service is scaled. One that stops
+  # answering is reported as down; one that is removed disappears.
+  - job_name: control-plane
+    metrics_path: /actuator/prometheus
+    dns_sd_configs:
+      - names: [control-plane]
+        type: A
+        port: 8081
+        refresh_interval: 5s
+
+  - job_name: worker
+    metrics_path: /actuator/prometheus
+    dns_sd_configs:
+      - names: [worker]
+        type: A
+        port: 8082
+        refresh_interval: 5s
+
+  - job_name: rabbitmq
+    static_configs:
+      - targets: [rabbitmq:15692]
+
+  # The metrics above are totals over all queues. These two families are per queue.
+  - job_name: rabbitmq-queues
+    metrics_path: /metrics/detailed
+    params:
+      family: [queue_coarse_metrics, queue_consumer_count]
+    static_configs:
+      - targets: [rabbitmq:15692]
+
+  - job_name: prometheus
+    static_configs:
+      - targets: [localhost:9090]

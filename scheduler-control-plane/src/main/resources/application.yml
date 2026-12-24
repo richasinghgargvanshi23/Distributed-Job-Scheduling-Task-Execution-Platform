@@ -1,0 +1,147 @@
+# Safe defaults shared by every profile. Development conveniences are enabled only in application-dev.yml.
+spring:
+  application:
+    name: scheduler-control-plane
+  datasource:
+    # No defaults: startup fails if the connection is not configured.
+    url: ${DB_URL}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
+    hikari:
+      maximum-pool-size: ${DB_POOL_SIZE:10}
+      # Fail quickly when PostgreSQL is down instead of holding request threads for 30 seconds.
+      connection-timeout: 5000
+      validation-timeout: 2000
+      data-source-properties:
+        # Seconds. The driver would otherwise wait forever for a database that stops answering mid-query.
+        socketTimeout: 15
+  jackson:
+    factory:
+      constraints:
+        read:
+          # Bytes. Payloads are limited to 64 KB; this bounds what is read before that can be checked.
+          max-document-length: 262144
+          max-nesting-depth: 50
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+  rabbitmq:
+    host: ${RABBITMQ_HOST}
+    port: ${RABBITMQ_PORT:5672}
+    username: ${RABBITMQ_USERNAME}
+    password: ${RABBITMQ_PASSWORD}
+    connection-timeout: 2s
+    channel-rpc-timeout: 5s
+    # Detects a broker that stops answering without closing the connection.
+    requested-heartbeat: 10s
+    publisher-confirm-type: correlated
+    publisher-returns: true
+    template:
+      # Unroutable messages are returned instead of being dropped.
+      mandatory: true
+    listener:
+      simple:
+        auto-startup: ${jobscheduler.scheduling.enabled}
+        acknowledge-mode: manual
+        prefetch: 1
+  task:
+    scheduling:
+      pool:
+        # Firing, dispatching, the two kinds of recovery and the metrics must not wait for each other.
+        size: 5
+      shutdown:
+        # Lets work in progress finish. Longer than the confirm timeout.
+        await-termination: true
+        await-termination-period: 10s
+  data:
+    redis:
+      host: ${REDIS_HOST}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD}
+      # Redis is optional at run time, so requests must not wait long for it.
+      connect-timeout: 500ms
+      timeout: 500ms
+      repositories:
+        enabled: false
+
+jobscheduler:
+  scheduling:
+    # Turns off all background work, so that an instance only serves the API.
+    enabled: true
+    poll-interval: 1s
+    # A firing later than this counts as missed for schedules with the misfire policy SKIP.
+    misfire-grace: 30s
+  dispatch:
+    poll-interval: 1s
+    batch-size: 100
+    max-queued: 1000
+    confirm-timeout: 5s
+  recovery:
+    poll-interval: 10s
+    unconfirmed-after: 30s
+    lost-after: 10m
+    abandoned-after: 60m
+    worker-timeout: 60s
+    # At least the lease duration of the workers.
+    grace-after-outage: 60s
+  housekeeping:
+    # If an instance crashes during recovery, the others wait this long before they take over.
+    lock-duration: 30s
+  monitoring:
+    # How often the numbers of jobs and workers are read for the metrics.
+    sample-interval: 5s
+  dead-letters:
+    # Pause before a dead letter that could not be stored is tried again.
+    retry-delay: 5s
+  jobs:
+    # Simulated jobs are for demonstrations and tests.
+    simulated-enabled: ${SIMULATED_JOBS_ENABLED:false}
+  security:
+    jwt:
+      secret: ${JWT_SECRET}
+      issuer: job-scheduler
+      access-token-lifetime: ${JWT_LIFETIME:30m}
+    # Creates the first administrator if none exists. Left blank, none is created.
+    admin:
+      username: ${ADMIN_USERNAME:}
+      email: ${ADMIN_EMAIL:}
+      password: ${ADMIN_PASSWORD:}
+    rate-limit:
+      login-per-account:
+        attempts: 5
+        window: 15m
+      login-per-address:
+        attempts: 100
+        window: 15m
+      registration-per-address:
+        attempts: 20
+        window: 1h
+
+server:
+  port: ${CONTROL_PLANE_PORT:8080}
+
+management:
+  server:
+    port: ${CONTROL_PLANE_MANAGEMENT_PORT:8081}
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus
+  endpoint:
+    health:
+      group:
+        readiness:
+          include: readinessState,db
+
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false
+
+logging:
+  level:
+    com.jobscheduler: ${LOG_LEVEL:INFO}
+    # Would report every attempt to reconnect. The dispatcher reports outages once.
+    org.springframework.amqp.rabbit.connection.CachingConnectionFactory: WARN

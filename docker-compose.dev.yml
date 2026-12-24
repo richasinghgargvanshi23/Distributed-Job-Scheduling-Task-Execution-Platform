@@ -1,0 +1,13 @@
+# Makes the infrastructure reachable from this machine, for running the applications as plain JARs or in an IDE:
+# docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --wait postgres redis rabbitmq
+services:
+  postgres:
+    ports:
+      - "127.0.0.1:${DB_PORT:-5432}:5432"
+  redis:
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
+  rabbitmq:
+    ports:
+      - "127.0.0.1:${RABBITMQ_PORT:-5672}:5672"
+      - "127.0.0.1:${RABBITMQ_MANAGEMENT_PORT:-15672}:15672"

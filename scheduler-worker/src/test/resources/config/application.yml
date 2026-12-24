@@ -1,0 +1,24 @@
+spring:
+  datasource:
+    hikari:
+      # Many cached contexts share one database.
+      minimum-idle: 1
+      connection-timeout: 1000
+      validation-timeout: 500
+      data-source-properties:
+        socketTimeout: 3
+  rabbitmq:
+    host: localhost
+    username: unused
+    password: unused
+
+jobscheduler:
+  worker:
+    # Tests start and stop the worker themselves.
+    auto-startup: false
+    capacity: 4
+    lease-duration: 3s
+    heartbeat-interval: 500ms
+    drain-timeout: 2s
+    interrupt-grace: 2s
+    database-retry-delay: 200ms

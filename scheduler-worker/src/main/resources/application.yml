@@ -1,0 +1,75 @@
+# Safe defaults shared by every profile. The worker's only HTTP endpoints are operational.
+spring:
+  application:
+    name: scheduler-worker
+  datasource:
+    # No defaults: startup fails if the connection is not configured.
+    url: ${DB_URL}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
+    hikari:
+      maximum-pool-size: ${DB_POOL_SIZE:10}
+      # Fail quickly when PostgreSQL is down instead of holding request threads for 30 seconds.
+      connection-timeout: 5000
+      validation-timeout: 2000
+      data-source-properties:
+        # Seconds. The driver would otherwise wait forever for a database that stops answering mid-query.
+        socketTimeout: 15
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+  rabbitmq:
+    host: ${RABBITMQ_HOST}
+    port: ${RABBITMQ_PORT:5672}
+    username: ${RABBITMQ_USERNAME}
+    password: ${RABBITMQ_PASSWORD}
+    connection-timeout: 2s
+    channel-rpc-timeout: 5s
+    # Detects a broker that stops answering without closing the connection.
+    requested-heartbeat: 10s
+
+jobscheduler:
+  worker:
+    auto-startup: true
+    # Jobs that this process runs at the same time.
+    capacity: ${WORKER_CAPACITY:4}
+    # Messages held for each of them. More than 1 lets a low-priority job that is already here run before a
+    # high-priority one that arrives later.
+    prefetch-per-slot: ${WORKER_PREFETCH_PER_SLOT:1}
+    lease-duration: 60s
+    heartbeat-interval: 15s
+    # On shutdown, running jobs get this long to finish. Then they are interrupted and returned.
+    drain-timeout: ${WORKER_DRAIN_TIMEOUT:30s}
+    interrupt-grace: 5s
+    # Pause before a database operation that failed is tried again.
+    database-retry-delay: 5s
+  http:
+    # Hosts that HTTP_REQUEST jobs may call, separated by commas. Empty allows every public address.
+    allowed-hosts: ${HTTP_JOB_ALLOWED_HOSTS:}
+
+server:
+  port: ${WORKER_MANAGEMENT_PORT:8082}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus
+  endpoint:
+    health:
+      group:
+        readiness:
+          # A worker without a broker cannot do its work, unlike the control plane.
+          include: readinessState,db,rabbit,worker
+
+logging:
+  pattern:
+    # Links the lines of a job in the readable format. The JSON format always contains all of them.
+    correlation: "[%X{correlationId:-}] [%X{jobId:-} %X{attempt:-}] "
+  level:
+    com.jobscheduler: ${LOG_LEVEL:INFO}
+    # These would report every attempt to reconnect. The worker reports outages itself.
+    org.springframework.amqp.rabbit.listener.SimpleMessageListenerContainer: ERROR
+    org.springframework.amqp.rabbit.connection.CachingConnectionFactory: WARN
+    org.hibernate.orm.jdbc.error: ERROR

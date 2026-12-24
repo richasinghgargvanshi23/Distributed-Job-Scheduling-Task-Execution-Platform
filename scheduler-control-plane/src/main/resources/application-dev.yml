@@ -1,0 +1,20 @@
+spring:
+  config:
+    import: optional:file:.env[.properties]
+
+jobscheduler:
+  jobs:
+    simulated-enabled: ${SIMULATED_JOBS_ENABLED:true}
+
+server:
+  address: 127.0.0.1
+
+management:
+  server:
+    address: 127.0.0.1
+
+springdoc:
+  api-docs:
+    enabled: true
+  swagger-ui:
+    enabled: true

@@ -1,0 +1,5 @@
+# Only what the build needs. In particular, .env never becomes part of an image.
+*
+!pom.xml
+!scheduler-*/pom.xml
+!scheduler-*/src/main

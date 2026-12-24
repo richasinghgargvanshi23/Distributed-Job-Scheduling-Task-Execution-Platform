@@ -1,0 +1,11 @@
+apiVersion: 1
+
+providers:
+  - name: job-scheduler
+    folder: Job Scheduler
+    type: file
+    # The files are the source. Changes made in the browser cannot be saved over them.
+    allowUiUpdates: false
+    disableDeletion: true
+    options:
+      path: /var/lib/grafana-dashboards

@@ -1,0 +1,209 @@
+# The complete platform for one machine: docker compose up -d --build --wait
+# Only the API, Prometheus and Grafana are reachable from outside, and only from this machine.
+# To run the applications without containers, add docker-compose.dev.yml; see docs/deployment.md.
+
+# The name is set because Compose would otherwise derive it from the folder name.
+name: job-scheduler
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "3"
+
+x-database-access: &database-access
+  DB_URL: jdbc:postgresql://postgres:5432/${DB_NAME:-jobscheduler}
+  DB_USERNAME: ${DB_USERNAME:-jobscheduler}
+  DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
+  DB_POOL_SIZE: ${DB_POOL_SIZE:-10}
+
+x-broker-access: &broker-access
+  RABBITMQ_HOST: rabbitmq
+  RABBITMQ_USERNAME: ${RABBITMQ_USERNAME:-jobscheduler}
+  RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD in .env}
+
+services:
+  postgres:
+    image: postgres:18.7
+    environment:
+      POSTGRES_DB: ${DB_NAME:-jobscheduler}
+      POSTGRES_USER: ${DB_USERNAME:-jobscheduler}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
+    volumes:
+      # From version 18 the image keeps its data in a versioned folder below this path.
+      - postgres-data:/var/lib/postgresql
+    networks: [data]
+    healthcheck:
+      # TCP rather than the socket, which is already open while the image runs its setup.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+    logging: *logging
+    mem_limit: 512m
+
+  redis:
+    image: redis:8.12.2-alpine
+    environment:
+      # Read by redis-cli in the health check.
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}
+    # Holds only short-lived data, so nothing is written to disk.
+    command: ["sh", "-c", "exec redis-server --requirepass \"$$REDISCLI_AUTH\" --save '' --appendonly no"]
+    networks: [data]
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+    logging: *logging
+    mem_limit: 128m
+
+  rabbitmq:
+    image: rabbitmq:4.4.2-management-alpine
+    # Fixed, because RabbitMQ stores its data under a name derived from the host name.
+    hostname: rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USERNAME:-jobscheduler}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD in .env}
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    # Prometheus reads the metrics that RabbitMQ provides itself on port 15692.
+    networks: [data, monitoring]
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+      start_period: 20s
+    restart: unless-stopped
+    logging: *logging
+    mem_limit: 768m
+
+  control-plane:
+    build:
+      context: .
+      target: control-plane
+    environment:
+      <<: [*database-access, *broker-access]
+      # Fixed: the dev profile of .env listens on loopback, which nothing outside the container could reach.
+      SPRING_PROFILES_ACTIVE: prod
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      REDIS_HOST: redis
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
+      JWT_LIFETIME: ${JWT_LIFETIME:-30m}
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      SIMULATED_JOBS_ENABLED: ${SIMULATED_JOBS_ENABLED:-false}
+    ports:
+      # The management port 8081 is not published.
+      - "127.0.0.1:${CONTROL_PLANE_PORT:-8080}:8080"
+    networks: [data, monitoring]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8081/actuator/health/readiness"]
+      interval: 5s
+      timeout: 5s
+      retries: 6
+      start_period: 60s
+    restart: unless-stopped
+    logging: *logging
+    mem_limit: 512m
+
+  worker:
+    build:
+      context: .
+      target: worker
+    environment:
+      <<: [*database-access, *broker-access]
+      SPRING_PROFILES_ACTIVE: prod
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      WORKER_CAPACITY: ${WORKER_CAPACITY:-4}
+      WORKER_PREFETCH_PER_SLOT: ${WORKER_PREFETCH_PER_SLOT:-1}
+      WORKER_DRAIN_TIMEOUT: ${WORKER_DRAIN_TIMEOUT:-30s}
+      HTTP_JOB_ALLOWED_HOSTS: ${HTTP_JOB_ALLOWED_HOSTS:-}
+    networks: [data, monitoring]
+    depends_on:
+      # The control plane creates the schema.
+      control-plane:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8082/actuator/health/readiness"]
+      interval: 5s
+      timeout: 5s
+      retries: 6
+      start_period: 60s
+    # Must exceed WORKER_DRAIN_TIMEOUT by about 15 seconds, or running jobs are cut off instead of handed back.
+    stop_grace_period: 60s
+    restart: unless-stopped
+    logging: *logging
+    mem_limit: 448m
+
+  # Prometheus and Grafana do not wait for the applications, so that they can show why one does not start.
+  prometheus:
+    image: prom/prometheus:v3.17.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=15d
+      - --storage.tsdb.retention.size=1GB
+    volumes:
+      - ./monitoring/prometheus:/etc/prometheus:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"
+    networks: [monitoring]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9090/-/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+    logging: *logging
+    mem_limit: 512m
+
+  grafana:
+    image: grafana/grafana:13.4.1
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USERNAME:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Set GRAFANA_ADMIN_PASSWORD in .env}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana-dashboards/jobs.json
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana-dashboards:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"
+    networks: [monitoring]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/api/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+    logging: *logging
+    mem_limit: 512m
+
+networks:
+  data:
+  # Prometheus and Grafana have no route to the databases.
+  monitoring:
+
+volumes:
+  postgres-data:
+  rabbitmq-data:
+  prometheus-data:
+  grafana-data:
