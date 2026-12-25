@@ -102,11 +102,16 @@ jobscheduler:
       secret: ${JWT_SECRET}
       issuer: job-scheduler
       access-token-lifetime: ${JWT_LIFETIME:30m}
+    registration:
+      # Turned off, no one can create an account. Existing accounts keep working.
+      enabled: ${REGISTRATION_ENABLED:true}
     # Creates the first administrator if none exists. Left blank, none is created.
     admin:
       username: ${ADMIN_USERNAME:}
       email: ${ADMIN_EMAIL:}
       password: ${ADMIN_PASSWORD:}
+    # The one address whose CF-Connecting-IP header names the visitor. Left blank, no header is trusted.
+    trusted-proxy: ${TRUSTED_PROXY:}
     rate-limit:
       login-per-account:
         attempts: 5

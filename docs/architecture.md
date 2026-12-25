@@ -118,13 +118,15 @@ JUnit 6 keeps the Jupiter programming model introduced by JUnit 5 (`org.junit.ju
 - Access tokens are JWTs signed with HMAC-SHA256 and last 30 minutes by default. The signing key comes from the environment, and startup fails if it is missing or shorter than 32 bytes. Only the control plane has it.
 - A token is accepted only with the expected algorithm, signature, issuer and expiry, allowing 60 seconds of clock difference.
 - Failed logins give the same response, and hash a password, whether or not the account exists.
+- Registration is open by default, and `REGISTRATION_ENABLED=false` closes it. Login and existing accounts are not affected.
 - There are two roles, `USER` and `ADMIN`. Registration always creates a `USER`. The first administrator is created from environment variables if none exists; an existing user is never promoted.
 - Users can reach only their own jobs and schedules. A request for someone else's returns 404, so identifiers cannot be probed.
 - Administrators can read every job and schedule, including deleted jobs, but only the owner can change, cancel or delete one.
 - Login and registration attempts are rate limited through Redis. If Redis is down, they stay available without limits and a warning is logged.
-- Limits use the address of the direct connection and ignore `X-Forwarded-For`, which a caller can forge.
-- `HTTP_REQUEST` jobs reject private, loopback and link-local addresses and do not follow redirects. An optional host allowlist restricts them further.
-- Host names are resolved and checked when the job runs, not only when it is submitted. `HTTP_JOB_ALLOWED_HOSTS` sets the allowlist.
+- Limits use the address of the direct connection, because a caller can forge headers. Only if `TRUSTED_PROXY` names one IPv4 address, and the connection comes from it, does a single valid `CF-Connecting-IP` header count instead. `X-Forwarded-For` is never read. IPv6 addresses are counted per /64 network, because one customer usually has a whole one.
+- `HTTP_REQUEST` jobs call only public addresses: no private, loopback, link-local or reserved ones, and no cloud metadata services. They do not follow redirects or use a proxy.
+- A host name is resolved once for each connection, and the connection goes to the very addresses that were checked. A DNS server that changes its answer in between (DNS rebinding) gains nothing.
+- `HTTP_JOB_ALLOWED_HOSTS` sets an optional host allowlist, which applies in addition to the address check.
 - Unexpected errors reach a job's owner only as the name of the exception. The details are in the worker's log.
 - No job type runs shell commands or user-supplied code.
 
@@ -191,6 +193,6 @@ Both applications write structured JSON logs in the `prod` profile. Job and user
 - **Messages of cancelled jobs stay in the queue** until a worker takes and drops them. If no worker runs for hours, messages of abandoned dispatches add up, at most to the queue's limit of 10,000. New dispatches are then refused and repeated until workers return.
 - **PostgreSQL, RabbitMQ and Redis run as single instances** in the supplied deployment. It is not a high-availability setup.
 - **Tokens cannot be revoked early.** Disabling a user or changing a role takes effect at the next login; an issued token remains valid until it expires.
-- **Rate limits see only the connecting address.** Behind a reverse proxy all users share its address, so forwarded headers must first be configured for that proxy. Failed logins spread over many addresses are not limited per account.
+- **Rate limits count by address.** Users behind the same address share a limit, and behind a proxy other than the one in `TRUSTED_PROXY` that means everyone. Failed logins spread over many addresses are not limited per account.
 - **Job payloads are stored unencrypted,** including any HTTP headers, and administrators can read them.
-- **DNS rebinding** is not fully prevented for `HTTP_REQUEST` jobs unless the host allowlist is used.
+- **`HTTP_REQUEST` jobs are confined by the application, not by the network.** The worker checks every address itself, but its container could reach the databases and the internet. A deployment for untrusted users should also have an outgoing firewall or proxy. Services of the own network that have a public address count as public.

@@ -6,6 +6,7 @@ import com.jobscheduler.common.domain.Role;
 import com.jobscheduler.controlplane.auth.AdminProperties;
 import com.jobscheduler.controlplane.auth.JwtProperties;
 import com.jobscheduler.controlplane.auth.RateLimitProperties;
+import com.jobscheduler.controlplane.auth.RegistrationProperties;
 import com.jobscheduler.controlplane.auth.TokenService;
 import com.nimbusds.jose.jwk.source.ImmutableSecret;
 import jakarta.servlet.DispatcherType;
@@ -36,7 +37,8 @@ import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.web.servlet.HandlerExceptionResolver;
 
 @Configuration(proxyBeanMethods = false)
-@EnableConfigurationProperties({JwtProperties.class, RateLimitProperties.class, AdminProperties.class})
+@EnableConfigurationProperties({JwtProperties.class, RateLimitProperties.class, RegistrationProperties.class,
+        AdminProperties.class})
 class SecurityConfiguration {
 
     private static final int BCRYPT_STRENGTH = 12;

@@ -87,13 +87,14 @@ services:
       target: control-plane
     environment:
       <<: [*database-access, *broker-access]
-      # Fixed: the dev profile of .env listens on loopback, which nothing outside the container could reach.
+      # Containers always use the prod profile, whatever profile is chosen when a JAR is run directly.
       SPRING_PROFILES_ACTIVE: prod
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       REDIS_HOST: redis
       REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
       JWT_LIFETIME: ${JWT_LIFETIME:-30m}
+      REGISTRATION_ENABLED: ${REGISTRATION_ENABLED:-true}
       ADMIN_USERNAME: ${ADMIN_USERNAME:-}
       ADMIN_EMAIL: ${ADMIN_EMAIL:-}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}

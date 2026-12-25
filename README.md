@@ -6,6 +6,16 @@ A Java platform that accepts jobs over a REST API, decides when each one should 
 
 [Features](#key-features) · [Architecture](#architecture) · [How it works](#how-it-works) · [Engineering highlights](#engineering-highlights) · [Getting started](#getting-started) · [API](#api) · [Tests](#build-and-test) · [Documentation](#documentation)
 
+## Screenshots
+
+![Job processing and retries](docs/images/jobs-dashboard.png)
+
+The Jobs dashboard shows the five demo jobs, including one deliberately failed attempt followed by a successful retry. The 78 open dead letters were pre-existing records and were not created by this demonstration. The 83.4% success rate includes the deliberate failure.
+
+![Worker utilization](docs/images/workers-dashboard.png)
+
+The Workers dashboard shows two active workers processing jobs, with a combined capacity of eight execution slots.
+
 ## Overview
 
 Clients submit jobs to run immediately, after a delay, at a given time, or repeatedly on a cron or interval schedule. A **control plane** stores and dispatches them, and any number of **workers** share the execution. Every attempt is recorded with its worker, duration and result or error.
@@ -47,8 +57,9 @@ This project addresses these cases explicitly: with atomic claims, leases, fenci
 **Security**
 - JWT authentication, BCrypt password hashing, and `USER` and `ADMIN` roles
 - Ownership checks: users can reach only their own jobs and schedules
-- Rate limits for login and registration
-- HTTP jobs reject private and loopback addresses, with an optional list of allowed hosts
+- Rate limits for login and registration, and `REGISTRATION_ENABLED=false` to close registration
+- HTTP jobs call only public addresses. The worker checks every address a host name resolves to and connects only to the addresses it checked, which also prevents DNS rebinding. An optional list limits the allowed hosts
+- These are checks in the application, not network-level egress isolation
 
 **Operations**
 - Prometheus metrics, four Grafana dashboards, health endpoints and structured JSON logs
@@ -67,6 +78,11 @@ This project addresses these cases explicitly: with atomic claims, leases, fenci
 | Monitoring | Micrometer, Prometheus, Grafana |
 | Testing | JUnit 6, Mockito, AssertJ, Awaitility, Testcontainers |
 | Deployment | Docker, Docker Compose |
+
+**Java 21 in the code**
+- **Records** for messages, API requests and responses, job payloads and settings
+- **A sealed `JobPayload` hierarchy** with one record for each of the four job types
+- **Virtual threads** for the network calls of HTTP jobs, so that a timeout can interrupt the waiting worker thread and abort the request
 
 ## Architecture
 
@@ -92,7 +108,7 @@ flowchart LR
 
 | Component | Responsibility | If it is unavailable |
 |---|---|---|
-| PostgreSQL | Jobs, claims, leases, history | The API returns 503 and workers stop claiming; nothing is lost |
+| PostgreSQL | Jobs, claims, leases, history | The API returns 503 and workers stop claiming. Committed jobs remain stored and continue after a temporary outage. There is no replication or automated backup, so this does not cover the loss of the database itself |
 | RabbitMQ | Delivers work by priority, with back-pressure | Jobs wait in PostgreSQL until it returns |
 | Redis | Rate limits and a lock for housekeeping | No rate limits and less efficient housekeeping; jobs keep running |
 
@@ -108,6 +124,22 @@ Prometheus collects metrics from both applications and RabbitMQ, and Grafana dis
 | [`scheduler-e2e-tests`](scheduler-e2e-tests) | Tests that run the packaged applications as separate processes and in containers |
 
 [`monitoring`](monitoring) contains the Prometheus configuration and the Grafana dashboards, and the [`Dockerfile`](Dockerfile) builds the images of both applications.
+
+### Database
+
+Flyway manages the schema through versioned migrations, and Hibernate only validates it. There are seven main tables:
+
+| Table | Holds |
+|---|---|
+| `users` | Accounts, password hashes and roles |
+| `workers` | Registered workers, their capacity, status and last heartbeat |
+| `job_schedules` | Recurring schedules and the template of the jobs they create |
+| `jobs` | Every job with its state, priority, retry settings, lease and result |
+| `job_executions` | One row for each attempt, with its worker, duration and result or error |
+| `dead_letters` | Jobs that failed for good and messages that could not be processed, with their resolution |
+| `housekeeping_turns` | The current turn of each recovery task, which stops a control plane that comes back late |
+
+The [database document](docs/database.md) has the complete schema with its constraints and indexes, the relationship diagram and design notes.
 
 ## How it works
 
@@ -154,20 +186,37 @@ Execution is **at least once**: a job can run again if its worker dies after doi
 | **Constraints enforce the invariants** | Unique indexes guarantee one execution row per attempt, one job per planned firing and one running job per concurrency key, even if application code has a defect |
 | **The Redis lock is only an optimization** | A lock can expire while its holder is paused. A turn number in PostgreSQL, checked in the same transaction as each change, stops a holder that comes back late |
 | **No transaction stays open during slow work** | Broker calls, Redis calls and job execution all happen outside database transactions |
-| **Dispatching stays fast with a backlog** | With 200,000 waiting jobs among 1.2 million, selecting and queueing a batch of 100 took about 30 ms on the development machine |
+| **An index that matches the dispatcher's query** | A partial index contains only jobs that wait to run, in the dispatcher's order of priority, run time and ID. Finished jobs are not in it, and each pass selects a limited batch |
 
 Further reading: [key decisions](docs/architecture.md#key-decisions), [race analysis](docs/execution-model.md#race-analysis), [failure scenarios](docs/execution-model.md#failure-scenarios) and [known limitations](docs/architecture.md#known-limitations-of-the-design).
 
 ## Getting started
 
 **Requirements**
+- Git
 - Docker with Compose 2.24 or later
+- About 3 GB of free memory and 5 GB of free disk space for Docker. These are the minimum estimates of the [deployment guide](docs/deployment.md#prerequisites), not measured guarantees.
 - JDK 21 with `JAVA_HOME` set, only to build, test or run without containers. The Maven Wrapper downloads Maven.
+
+### Get the code and configure it
+
+These commands are for PowerShell:
+
+```powershell
+git clone https://github.com/richasinghgargvanshi23/Distributed-Job-Scheduling-Task-Execution-Platform
+cd "Distributed-Job-Scheduling-Task-Execution-Platform"
+Copy-Item .env.example .env
+```
+
+Keep the quotes if your folder has another name: a path with spaces or `&` does not work without them.
+
+**Before you start the platform, open `.env` and set the required secrets:** `DB_PASSWORD`, `REDIS_PASSWORD`, `RABBITMQ_PASSWORD`, `JWT_SECRET` (at least 32 random bytes) and `GRAFANA_ADMIN_PASSWORD`. They are empty in the example, and Compose refuses to start without them. For an administrator account, also set the three `ADMIN_*` values. Never commit `.env`.
+
+Instead of copying the file and choosing secrets yourself, you can use the [commands for PowerShell or Bash](docs/deployment.md#configure) that create `.env` with random ones.
 
 ### Run in containers
 
-1. Create `.env` with random secrets, using the [commands for PowerShell or Bash](docs/deployment.md#configure). For an administrator account, also set the three `ADMIN_*` values.
-2. Build and start everything, with two workers:
+Build and start everything, with two workers:
 
 ```
 docker compose up -d --build --wait --scale worker=2
@@ -185,7 +234,16 @@ docker compose up -d --build --wait --scale worker=2
 
 Use this during development, or to try the API in Swagger UI. PostgreSQL, Redis and RabbitMQ still run in Docker.
 
-1. Create `.env` as above. If port 5432 is taken, change both `DB_PORT` and `DB_URL`.
+> **Warning:** If the full platform is already running in containers, stop it first. Both setups use the same ports, such as 8080, and the same Compose project and data. Use the same Compose files for stopping as for starting:
+>
+> | Started with | Stop with |
+> |---|---|
+> | `docker-compose.yml` only, the normal platform | `docker compose down` |
+> | `docker-compose.tunnel.yml` as well, the [public tunnel](docs/deployment.md#public-access-through-a-cloudflare-tunnel) | `docker compose -f docker-compose.yml -f docker-compose.tunnel.yml --profile tunnel down` |
+>
+> Without `-v`, `down` removes the containers but keeps the named volumes and with them the data of PostgreSQL.
+
+1. Create `.env` [as above](#get-the-code-and-configure-it). If port 5432 is taken, change both `DB_PORT` and `DB_URL`.
 2. Start the infrastructure with its ports open to this machine:
 
 ```
@@ -248,13 +306,15 @@ Settings come from environment variables; [.env.example](.env.example) lists the
 | PowerShell or Command Prompt | `.\mvnw.cmd clean verify` |
 | Git Bash, Linux, macOS | `./mvnw clean verify` |
 
-`verify` runs all 700 tests and needs a running Docker. It takes 30 to 60 minutes on a laptop, most of it for the end-to-end tests. `test` runs only the unit tests and does not need Docker.
+`verify` runs all tests and needs a running Docker. `test` runs only the unit tests and does not need Docker.
 
-| Level | Tests | What they use |
+The final full verification run, on 25 December 2026, executed 813 test cases on the final source code without a failure, error or skipped test. It took 23 minutes on a laptop with JDK 21.0.13; the time on your machine will differ. The [roadmap](docs/roadmap.md) also records an earlier run of 24 December with 700 cases. The number counts executed cases: a parameterized test method counts once for each set of inputs, so there are fewer test methods than cases.
+
+| Level | Executed cases | What they use |
 |---|---|---|
-| Unit | 164 | No infrastructure |
-| Integration | 501 | PostgreSQL, Redis and RabbitMQ in temporary containers |
-| End to end | 35 | Real processes that are killed and disconnected, and the complete Compose deployment |
+| Unit | 246 | No infrastructure |
+| Integration | 530 | PostgreSQL, Redis and RabbitMQ in temporary containers |
+| End to end | 37 | 16 run the packaged applications as separate processes, including killed processes and cut connections. 7 run the complete Compose deployment. 14 check the deployment configuration without starting the platform |
 
 The [roadmap](docs/roadmap.md#required-test-scenarios) shows which tests verify each failure scenario.
 
@@ -281,7 +341,7 @@ The [API document](docs/api.md) lists all rules, responses and error codes. Swag
 { "name": "First job", "type": "DATA_PROCESSING", "payload": { "records": 1000, "seed": 42 }, "delaySeconds": 30 }
 ```
 
-The job stays `SCHEDULED` for 30 seconds, while it can be edited or cancelled. Then it passes through `QUEUED` and `RUNNING` to `SUCCEEDED` within about a second. `GET /api/v1/jobs/{id}` shows its status and result. Without a running worker it stays `QUEUED`.
+The job stays `SCHEDULED` for 30 seconds, while it can be edited or cancelled. After its scheduled time, the job is dispatched to an available worker and passes through `QUEUED` and `RUNNING` to `SUCCEEDED`. `GET /api/v1/jobs/{id}` shows its status and result. Without a running worker it stays `QUEUED`.
 
 With the containers, use the [PowerShell example](docs/deployment.md#use) instead.
 
@@ -311,7 +371,11 @@ Call `POST /api/v1/schedules`:
 | `{ "durationMs": 0, "failUntilAttempt": 100 }` | Ends as `DEAD` after three attempts |
 | `{ "durationMs": 60000 }` with `"timeoutSeconds": 5` beside `payload` | Is interrupted after 5 seconds in each of three attempts, then ends as `DEAD` |
 
-**A crash:** start two workers without containers and submit the 60-second job. End the worker that runs it with `Stop-Process -Id <pid> -Force` in PowerShell; its first log line contains the process ID. Within about 70 seconds the attempt becomes `LOST`, the worker `DEAD`, and the job starts again on the other worker.
+![Automatic retry execution history](docs/images/job-execution-history.png)
+
+This execution demonstrates automatic retry: attempt 1 failed deliberately, and attempt 2 succeeded. This is a retry demonstration, not a worker-crash recovery demonstration.
+
+**A crash:** start two workers without containers and submit the 60-second job. End the worker that runs it with `Stop-Process -Id <pid> -Force` in PowerShell; its first log line contains the process ID. The attempt then becomes `LOST`, the worker `DEAD`, and the job starts again on the other worker. Expect this to take about a minute. That is an estimate from the settings, not a measurement: a lease lasts 60 seconds and is renewed every 15, and expired leases are looked for every 10 seconds. The actual time varies with the moment of the crash, the load and the free workers.
 
 **Concurrency keys:** submit the job `{ "durationMs": 20000 }` three times with the same `"concurrencyKey"`. Only one of them is `RUNNING` at any moment, however many workers there are.
 
@@ -332,7 +396,9 @@ Docker Compose starts Prometheus and Grafana with the platform. Grafana loads fo
 
 The [deployment guide](docs/deployment.md) covers scaling, networks, data volumes and troubleshooting. The [observability design](docs/architecture.md#observability-design) lists every metric.
 
-The deployment runs on one machine, with single instances of the infrastructure and without TLS. It is meant for development and demonstrations, [not for production](docs/deployment.md#limits).
+The deployment runs on one machine, with single instances of the infrastructure and without TLS of its own. It is meant for development and demonstrations, [not for production](docs/deployment.md#limits).
+
+**Public demonstration:** on 25 December 2026, the application was tested over HTTPS through a temporary [Cloudflare Quick Tunnel](docs/deployment.md#public-access-through-a-cloudflare-tunnel). A `DATA_PROCESSING` job submitted through the public address succeeded on its first attempt, and its result was verified independently. The tunnel URL is temporary, there is no permanent public demo, and the deployment is reachable only while its host machine is online.
 
 ## Documentation
 

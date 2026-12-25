@@ -75,7 +75,18 @@ class PayloadValidatorTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"8.8.8.8", "100.63.255.255", "172.32.0.1", "2606:4700:4700::1111"})
+    @ValueSource(strings = {"127.0.0.53", "10.255.255.255", "172.18.0.2", "192.168.65.254", "169.254.169.254",
+            "100.100.100.200", "192.0.0.192", "168.63.129.16", "192.0.2.1", "192.88.99.1", "198.18.0.1",
+            "198.51.100.1", "203.0.113.1", "224.0.0.1", "255.255.255.255", "::", "::1", "::ffff:169.254.169.254",
+            "::7f00:1", "64:ff9b::a9fe:a9fe", "fd00:ec2::254", "fe80::1", "ff02::1", "2001::7f00:1", "2001:db8::1",
+            "2002:7f00:1::", "3fff::1"})
+    void recognisesInternalAndReservedAddresses(String address) throws Exception {
+        assertThat(PublicAddresses.isPublic(InetAddress.getByName(address))).isFalse();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"8.8.8.8", "100.63.255.255", "172.32.0.1", "168.63.129.17", "2606:4700:4700::1111",
+            "2001:4860:4860::8888"})
     void recognisesPublicAddresses(String address) throws Exception {
         assertThat(PublicAddresses.isPublic(InetAddress.getByName(address))).isTrue();
     }

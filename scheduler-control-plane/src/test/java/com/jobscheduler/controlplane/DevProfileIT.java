@@ -42,7 +42,7 @@ class DevProfileIT {
     /** What the endpoints really answer is tested elsewhere; this compares the documentation with it. */
     @ParameterizedTest
     @CsvSource({
-        "post,   /api/v1/auth/register,              201 400 409 413 429 503",
+        "post,   /api/v1/auth/register,              201 400 403 409 413 429 503",
         "post,   /api/v1/auth/login,                 200 400 401 413 429 503",
         "get,    /api/v1/auth/me,                    200 401 503",
         "post,   /api/v1/jobs,                       200 201 400 401 409 413 503",

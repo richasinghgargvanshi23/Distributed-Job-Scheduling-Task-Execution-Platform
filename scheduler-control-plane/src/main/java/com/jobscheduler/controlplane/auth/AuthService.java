@@ -26,19 +26,25 @@ class AuthService {
     private final TokenService tokens;
     private final RateLimiter rateLimiter;
     private final RateLimitProperties limits;
+    private final RegistrationProperties registration;
     private final String unknownUserHash;
 
     AuthService(UserRepository users, PasswordEncoder passwordEncoder, TokenService tokens,
-            RateLimiter rateLimiter, RateLimitProperties limits) {
+            RateLimiter rateLimiter, RateLimitProperties limits, RegistrationProperties registration) {
         this.users = users;
         this.passwordEncoder = passwordEncoder;
         this.tokens = tokens;
         this.rateLimiter = rateLimiter;
         this.limits = limits;
+        this.registration = registration;
         this.unknownUserHash = passwordEncoder.encode(UUID.randomUUID().toString());
     }
 
     UserResponse register(RegisterRequest request, String address) {
+        // First, so that the answer is the same whether or not the name is taken.
+        if (!registration.enabled()) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "REGISTRATION_DISABLED", "Registration is disabled");
+        }
         rateLimiter.check("register:" + address, limits.registrationPerAddress());
         User user = new User(request.username(), request.email(),
                 passwordEncoder.encode(request.password()), Role.USER);

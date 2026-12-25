@@ -1,0 +1,40 @@
+# Makes the API reachable from the internet through a Cloudflare Quick Tunnel; see docs/deployment.md.
+# Tested on 2026-12-25 with a separate copy of the platform. Repeat the test described there after a new version.
+# Without the profile "tunnel", cloudflared does not start:
+# docker compose -f docker-compose.yml -f docker-compose.tunnel.yml --profile tunnel up -d --wait
+services:
+  control-plane:
+    environment:
+      # Only this address may name the visitor. Requests from this machine arrive from another one.
+      TRUSTED_PROXY: 172.30.250.2
+    networks:
+      tunnel:
+        ipv4_address: 172.30.250.3
+
+  cloudflared:
+    image: cloudflare/cloudflared:2026.12.2
+    profiles: [tunnel]
+    command: tunnel --no-autoupdate --url http://172.30.250.3:8080
+    # No other network, so that it reaches neither the databases nor the monitoring.
+    networks:
+      tunnel:
+        ipv4_address: 172.30.250.2
+    depends_on:
+      control-plane:
+        condition: service_healthy
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+    mem_limit: 128m
+
+networks:
+  tunnel:
+    ipam:
+      config:
+        - subnet: 172.30.250.0/29

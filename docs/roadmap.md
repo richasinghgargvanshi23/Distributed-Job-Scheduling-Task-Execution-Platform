@@ -23,9 +23,28 @@ The recovery of lost dispatches (the sweeper) moved from Phase 9 to Phase 7, bec
 
 Phase 9 added one thing to the design: an administrator can dismiss a dead letter. Otherwise that of a malformed message, which has no job to requeue, could never be resolved.
 
-Phase 12 audited the code, security, performance, deployment and documents. The final `clean verify` on 2026-12-24 ran 700 tests without a failure, error or skipped test. The audit led to these corrections:
+Phase 12 audited the code, security, performance, deployment and documents. The full `clean verify` at the end of that phase, on 24 December 2026, executed 700 test cases without a failure, error or skipped test. That is a historical result: tests were added and source code changed afterwards.
 
-- The dispatcher's query no longer reads the whole jobs table when very many jobs wait. With 200,000 waiting among 1.2 million jobs it takes about 30 ms instead of 300 ms.
+The final full verification ran on 25 December 2026, on the final source code and with JDK 21.0.13:
+
+```powershell
+.\mvnw.cmd -B -ntp clean verify -DargLine=-Xmx512m
+```
+
+It ended with `BUILD SUCCESS` after 23 minutes and 7 seconds. The Surefire and Failsafe reports show:
+
+| Level | Executed cases | Failures | Errors | Skipped |
+|---|---|---|---|---|
+| Unit | 246 | 0 | 0 | 0 |
+| Integration | 530 | 0 | 0 | 0 |
+| End to end | 37 | 0 | 0 | 0 |
+| **Total** | **813** | **0** | **0** | **0** |
+
+Both 700 and 813 count executed cases, not test methods: a parameterized method counts once for each set of inputs.
+
+The audit of Phase 12 led to these corrections:
+
+- The dispatcher's query no longer reads the whole jobs table when very many jobs wait. It passes the selected IDs to the update as an array instead of joining them, so PostgreSQL can look up just those jobs.
 - `HTTP_REQUEST` jobs with an impossible port are rejected on submission.
 - The OpenAPI document lists the real success codes and the error responses.
 - Two tests no longer depend on the speed of the machine, and tests cover disabled `SIMULATED` jobs, results that the database rejects and unexpected failures of a handler.

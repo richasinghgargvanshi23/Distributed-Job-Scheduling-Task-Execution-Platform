@@ -62,7 +62,8 @@ final class Deployment {
         ProcessBuilder builder = new ProcessBuilder(command).redirectErrorStream(true).redirectOutput(output.toFile());
         // Variables of the machine would take precedence over the file.
         builder.environment().keySet().removeIf(name -> name.matches(
-                "(DB|REDIS|RABBITMQ|JWT|ADMIN|GRAFANA|PROMETHEUS|CONTROL_PLANE|WORKER|COMPOSE|SIMULATED|HTTP_JOB)_.*"));
+                "(DB|REDIS|RABBITMQ|JWT|ADMIN|GRAFANA|PROMETHEUS|CONTROL_PLANE|WORKER|COMPOSE|SIMULATED"
+                        + "|HTTP_JOB|REGISTRATION)_.*"));
         Process process = builder.start();
         if (!process.waitFor(limit.toSeconds(), TimeUnit.SECONDS)) {
             process.destroyForcibly().waitFor();

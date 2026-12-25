@@ -18,19 +18,22 @@ import org.springframework.web.bind.annotation.RestController;
 class AuthController {
 
     private final AuthService auth;
+    private final ClientAddress clientAddress;
 
-    AuthController(AuthService auth) {
+    AuthController(AuthService auth, ClientAddress clientAddress) {
         this.auth = auth;
+        this.clientAddress = clientAddress;
     }
 
     @PostMapping("/register")
     @ResponseStatus(HttpStatus.CREATED)
     @ApiResponse(responseCode = "201", description = "The account was created", useReturnTypeSchema = true)
+    @ApiResponse(responseCode = "403", description = "Registration is disabled")
     @ApiResponse(responseCode = "409", description = "The username or email address is taken")
     @ApiResponse(responseCode = "429", description = "Too many registrations from this address")
     @SecurityRequirements
     UserResponse register(@Valid @RequestBody RegisterRequest request, HttpServletRequest http) {
-        return auth.register(request, http.getRemoteAddr());
+        return auth.register(request, clientAddress.of(http));
     }
 
     @PostMapping("/login")
@@ -39,7 +42,7 @@ class AuthController {
     @ApiResponse(responseCode = "429", description = "Too many attempts")
     @SecurityRequirements
     LoginResponse login(@Valid @RequestBody LoginRequest request, HttpServletRequest http) {
-        return auth.login(request, http.getRemoteAddr());
+        return auth.login(request, clientAddress.of(http));
     }
 
     @GetMapping("/me")

@@ -32,6 +32,8 @@ done
 rm .env.bak
 ```
 
+Your own `.env` decides how your copy behaves. Registration is enabled by default: `REGISTRATION_ENABLED` is `true` in `.env.example`, and also if it is not set. Set `REGISTRATION_ENABLED=false` in `.env` before other people can reach your platform. New registrations then get 403 `REGISTRATION_DISABLED`, and accounts that already exist keep working. The deployment used for the [public demonstration](#tests-of-25-december-2026) ran with registration disabled; a fresh clone does not, until you change the setting.
+
 For an administrator account, also set `ADMIN_USERNAME`, `ADMIN_EMAIL` and `ADMIN_PASSWORD` (at least 12 characters) before the first start.
 
 | Secret | Used by |
@@ -77,7 +79,7 @@ Remove-Item Env:CONTROL_PLANE_PORT
 | http://localhost:3000 | Grafana; log in as `admin` with `GRAFANA_ADMIN_PASSWORD` |
 | http://localhost:9090/targets | Prometheus and the instances it reads |
 
-This runs a job from PowerShell:
+This runs a job from PowerShell. If registration is disabled, leave out the `register` line and use an existing account:
 
 ```powershell
 $api = 'http://localhost:8080/api/v1'
@@ -116,9 +118,61 @@ To query Prometheus directly, open http://localhost:9090/query, for example with
 - The management ports 8081 and 8082 serve health and metrics without a login. They are reachable only from the containers.
 - Prometheus and Grafana are not connected to the network of PostgreSQL and Redis.
 
+## Public access through a Cloudflare Tunnel
+
+> **Publicly tested on 25 December 2026.** The platform was reached over HTTPS through a Quick Tunnel. The tunnel is started only for demonstrations. It depends on the machine that runs the platform and gives no uptime guarantee.
+
+[docker-compose.tunnel.yml](../docker-compose.tunnel.yml) describes a `cloudflared` container for a Quick Tunnel. A normal `docker compose up` does not read this file, and even with it, `cloudflared` starts only with the profile `tunnel`.
+
+- The container shares a network with the control plane only. It cannot reach the databases, Prometheus or Grafana, and no port is published.
+- Its fixed address is the `TRUSTED_PROXY`, so login limits count for each visitor rather than for all of them together. Requests from this machine come from another address and are not trusted.
+- The file uses the subnet `172.30.250.0/29`. If your network already uses it, change the subnet and all addresses in the file together.
+
+Before the tunnel is opened to others: set `REGISTRATION_ENABLED=false`, `SIMULATED_JOBS_ENABLED=false` and `HTTP_JOB_ALLOWED_HOSTS`, and use long random passwords.
+
+Start it with two workers, and show the address, which is new at each start of `cloudflared`:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.tunnel.yml --profile tunnel up -d --wait --scale worker=2
+docker compose -f docker-compose.yml -f docker-compose.tunnel.yml --profile tunnel logs cloudflared
+```
+
+End public access with `docker compose -f docker-compose.yml -f docker-compose.tunnel.yml --profile tunnel stop cloudflared`. The platform keeps running. Without this, the tunnel comes back when Docker restarts. While it is in use, give both files with every `docker compose up`, or the control plane loses its connection to the tunnel.
+
+### Tests of 25 December 2026
+
+**The deployment used for the demonstration, through its public address.** It ran with registration and `SIMULATED` jobs disabled, unlike the defaults of `.env.example`. All 41 checks passed:
+
+- The API answers over HTTPS and returns 401 without a token. Login works for an ordinary user, who gets 403 from the administrator endpoints and 404 for another user's job.
+- Registration returns 403, and `SIMULATED` jobs return 400.
+- Management, API documentation and monitoring paths are refused, the internal ports are closed, and `cloudflared` can reach only port 8080 of the control plane.
+- After five wrong passwords the login returns 429. A forged `CF-Connecting-IP` header does not get around this. A visitor from another address is not blocked.
+
+No job was submitted through the public address in these checks.
+
+Afterwards, one `DATA_PROCESSING` job submitted through the public address succeeded on its first attempt, and its result was verified independently.
+
+**A separate copy with its own database,** tested earlier that day to examine the login limits in detail. With `cloudflared` 2026.12.2, all 38 required checks passed:
+
+| Request through the tunnel | Result |
+|---|---|
+| Five wrong passwords from one address | 401 each, counted for the visitor's real address |
+| Then the right password from that address | 429 from the API |
+| The same with `X-Forwarded-For`, `Forwarded`, `True-Client-IP`, `X-Real-IP` and similar headers | 429 from the API, in all 22 attempts |
+| The right password from a different public address | 200, while the first address stayed blocked |
+
+In addition, Cloudflare itself refused all 14 requests with a forged, malformed or repeated `CF-Connecting-IP` header (403, error 1000). They never reached the API, so they say nothing about its own limit. This is observed behaviour, not a documented guarantee: repeat the test with a separate copy after changing the version or the kind of tunnel.
+
+A visitor with several addresses, for example IPv4 and IPv6, gets the attempts for each of them.
+
 ## Settings
 
-[.env.example](../.env.example) lists all of them. After a change, run `docker compose up -d --wait` again. `CONTROL_PLANE_PORT`, `PROMETHEUS_PORT` and `GRAFANA_PORT` change the ports on this machine.
+[.env.example](../.env.example) lists the settings of a normal deployment. Two others are deliberately not in it:
+
+- **`TRUSTED_PROXY`** is optional and only for the [tunnel](#public-access-through-a-cloudflare-tunnel). `docker-compose.tunnel.yml` sets it, so there is nothing to add to `.env`. Without it, which is the default, the control plane trusts no forwarded address and counts login attempts by the address of the direct connection.
+- **The Spring profile** is always `prod` in the containers. A JAR started directly gets it as an argument, as in the [README](../README.md#run-without-containers).
+
+After a change, run `docker compose up -d --wait` again. `CONTROL_PLANE_PORT`, `PROMETHEUS_PORT` and `GRAFANA_PORT` change the ports on this machine.
 
 Each application process opens up to `DB_POOL_SIZE` connections, 10 by default, and PostgreSQL accepts 100. Lower it before running more than about eight processes.
 

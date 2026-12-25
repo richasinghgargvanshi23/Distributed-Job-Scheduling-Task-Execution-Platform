@@ -36,7 +36,7 @@ All paths start with `/api/v1` and use JSON. Times are ISO 8601 in UTC. The gene
 
 | Method | Path | Description |
 |---|---|---|
-| POST | `/auth/register` | Create a `USER` account; returns 201 |
+| POST | `/auth/register` | Create a `USER` account; returns 201, or 403 if registration is disabled |
 | POST | `/auth/login` | Return an access token and its expiry |
 | GET | `/auth/me` | Current user |
 
@@ -54,6 +54,7 @@ POST /api/v1/auth/login
 - **Username:** 3 to 50 letters, digits, dots, underscores or hyphens. Case does not matter when logging in.
 - **Password:** at least 12 characters and at most 72 bytes, which is the most that BCrypt reads.
 - **Role:** always `USER`; a role in the request is ignored.
+- **Disabling registration:** registration is enabled by default. With `REGISTRATION_ENABLED=false`, every valid registration request gets 403 `REGISTRATION_DISABLED`, whether or not the name is taken. Existing accounts can still log in and keep working.
 - **Limits:** 5 failed logins in a row for one username from one address, and 100 logins from one address, per 15 minutes; 20 registrations from one address per hour. A 429 response includes `Retry-After`.
 - **Disabled accounts:** they cannot log in, and `/auth/me` rejects them. Every other endpoint accepts a token that was already issued until it expires, 30 minutes after login by default.
 
@@ -64,6 +65,7 @@ POST /api/v1/auth/login
 | `AUTHENTICATION_REQUIRED` | 401 | No token was sent |
 | `INVALID_TOKEN` | 401 | The token is malformed, altered or expired. `/auth/me` also returns this if the account is disabled |
 | `ACCESS_DENIED` | 403 | The role does not allow this |
+| `REGISTRATION_DISABLED` | 403 | New accounts cannot be created |
 | `ACCOUNT_EXISTS` | 409 | The username or email address is taken; which one is not stated |
 | `RATE_LIMITED` | 429 | Too many attempts |
 

@@ -48,6 +48,15 @@ class DeploymentConfigurationIT {
     }
 
     @Test
+    void registrationIsOpenUnlessItIsTurnedOff() throws Exception {
+        Map<String, String> settings = Deployment.secrets();
+        assertThat(registration(settings)).isEqualTo("true");
+
+        settings.put("REGISTRATION_ENABLED", "false");
+        assertThat(registration(settings)).isEqualTo("false");
+    }
+
+    @Test
     void eachServiceGetsOnlyTheSecretsItNeeds() throws Exception {
         Map<String, String> settings = Deployment.secrets();
         settings.put("ADMIN_PASSWORD", "admin-password-for-this-test");
@@ -84,6 +93,28 @@ class DeploymentConfigurationIT {
         for (String service : List.of("postgres", "redis")) {
             assertThat(services.path(service).path("networks").propertyNames()).containsExactly("data");
         }
+    }
+
+    @Test
+    void theTunnelIsOffByDefaultAndIsolated() throws Exception {
+        assertThat(services(Deployment.secrets(), List.of()).toString())
+                .doesNotContain("cloudflared", "TRUSTED_PROXY");
+        List<String> files = List.of("docker-compose.tunnel.yml");
+        assertThat(services(Deployment.secrets(), files).propertyNames()).doesNotContain("cloudflared");
+
+        Map<String, String> settings = Deployment.secrets();
+        settings.put("COMPOSE_PROFILES", "tunnel");
+        JsonNode services = services(settings, files);
+        JsonNode tunnel = services.path("cloudflared");
+        assertThat(tunnel.path("networks").propertyNames()).containsExactly("tunnel");
+        assertThat(tunnel.has("ports")).isFalse();
+        assertThat(tunnel.path("image").asString()).matches("cloudflare/cloudflared:\\d{4}\\.\\d+\\.\\d+");
+        assertThat(services.path("control-plane").path("environment").path("TRUSTED_PROXY").asString())
+                .isNotEmpty().isEqualTo(tunnel.path("networks").path("tunnel").path("ipv4_address").asString());
+        assertThat(services.propertyStream()
+                .filter(service -> service.getValue().path("networks").has("tunnel")).map(Map.Entry::getKey))
+                .containsExactlyInAnyOrder("control-plane", "cloudflared");
+        assertThat(publishedPorts(files)).hasSize(3).allMatch(port -> port.contains(" 127.0.0.1 "));
     }
 
     @Test
@@ -163,6 +194,11 @@ class DeploymentConfigurationIT {
             }
         });
         return ports;
+    }
+
+    private String registration(Map<String, String> settings) throws Exception {
+        return services(settings, List.of()).path("control-plane").path("environment")
+                .path("REGISTRATION_ENABLED").asString();
     }
 
     private JsonNode services(Map<String, String> settings, List<String> files) throws Exception {

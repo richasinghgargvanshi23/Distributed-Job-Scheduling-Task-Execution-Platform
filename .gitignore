@@ -6,6 +6,12 @@ target/
 .env.*
 !.env.example
 
+# Private keys and key stores
+*.pem
+*.key
+*.p12
+*.jks
+
 # Logs
 *.log
 logs/
